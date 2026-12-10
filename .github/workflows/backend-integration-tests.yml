@@ -59,15 +59,12 @@ jobs:
           python -m pip install -r requirements.txt
 
 
-      - name: Run PostgreSQL integration tests
+     
+      - name: Django system check
         working-directory: backend
         run: |
-          python manage.py test \
-            accounts.test_integration \
-            accounts.test_auth_api \
-            --settings=config.settings.integration \
-            --noinput -v 2
-
+          python manage.py check \
+            --settings=config.settings.integration
 
       - name: Run PostgreSQL integration tests
         working-directory: backend
@@ -77,4 +74,3 @@ jobs:
             accounts.test_auth_api \
             --settings=config.settings.integration \
             --noinput -v 2
-            
