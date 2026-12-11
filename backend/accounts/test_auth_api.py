@@ -91,3 +91,44 @@ class AuthenticationAPITests(APITestCase):
         self.assertEqual(
             profile_response.data["email"],
             user.email,)
+
+
+    def test_revoked_approval_blocks_jwt(self):
+        user = User.objects.create_user(
+            email="revoked@example.com",
+            password="StrongPassword123!",
+            status=User.Status.ACTIVE,
+        )
+
+        login_response = self.client.post(
+            self.login_url,
+            {"email": user.email,"password": "StrongPassword123!",},format="json",)
+
+        self.assertEqual(login_response.status_code, 200)
+
+        access = login_response.data["access"]
+        refresh = login_response.data["refresh"]
+
+
+        # Administrator revokes approval
+        user.status = User.Status.PENDING
+        user.save(update_fields=["status"])
+
+
+        # Old Access Token must not work
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+
+        response = self.client.get(self.me_url)
+
+        self.assertEqual(response.status_code, 401)
+
+
+        # Old Refresh Token must not issue new Access
+        self.client.credentials()
+
+        response = self.client.post(
+        reverse("token_refresh"),
+        {"refresh": refresh},
+        format="json",)
+
+        self.assertEqual(response.status_code, 401)
