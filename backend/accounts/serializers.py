@@ -90,5 +90,6 @@ class MeUserSerializer(serializers.ModelSerializer):
         read_only_fields = ("id", "email", "created_at")
 
 
-class LogoutSerializer(serializers.Serializer):
-    refresh = serializers.CharField(write_only=True, trim_whitespace=False,)
+#class LogoutSerializer(serializers.Serializer):
+#    refresh = serializers.CharField(write_only=True, trim_whitespace=False,)
+

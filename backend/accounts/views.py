@@ -8,21 +8,31 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
-from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.exceptions import (
+    TokenError, InvalidToken,
+)
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework.exceptions import PermissionDenied
-
-
 from .permissions import IsApprovedUser
+
+#CSRF
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_protect
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from .session_cookies import (
+    REFRESH_COOKIE_NAME,
+    set_refresh_cookie, clear_refresh_cookie,
+    )
+
 
 # Models
 from .models import (
     CustomUser,
 )
-from .serializers import (    
-    RegistrationUserSerializer, LoginUserSerializer,
-    MeUserSerializer, LogoutSerializer,)
-
+from .serializers import (
+    RegistrationUserSerializer,
+    LoginUserSerializer, MeUserSerializer,
+)
 
 # User
 class UserViewSet(viewsets.GenericViewSet):
@@ -35,13 +45,12 @@ class UserViewSet(viewsets.GenericViewSet):
             return LoginUserSerializer
         elif self.action == "me":
             return MeUserSerializer
-        elif self.action =="logout":
-            return LogoutSerializer
+        
         return MeUserSerializer
     
 
     def get_permissions(self):
-        if self.action in ("register", "login"):
+        if self.action in ("register", "login", "logout"):
             return [AllowAny()]
 
         elif self.action == "me":
@@ -69,23 +78,26 @@ class UserViewSet(viewsets.GenericViewSet):
     )
 
 
-    @action(detail=False, methods=["post"])
+    @action(detail=False, methods=["post"], authentication_classes=[])
+    @method_decorator(csrf_protect)
     def login(self, request):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         user = serializer.validated_data["user"]
-
         refresh = RefreshToken.for_user(user)
         
-        return Response({
-            "message": "Login successful",
-            "access": str(refresh.access_token),
-            "refresh": str(refresh),
-            "user": MeUserSerializer(user).data,
-        },
-        status=status.HTTP_200_OK,
-    )
+        response = Response(
+            {
+                "message": "Login successful",
+                "access": str(refresh.access_token),
+                "user": MeUserSerializer(user).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+        return set_refresh_cookie(response, refresh)
+
 
     @action(detail=False, methods=["get","patch"])
     def me(self, request):
@@ -98,30 +110,44 @@ class UserViewSet(viewsets.GenericViewSet):
         serializer.save()
 
         return Response(serializer.data)
+
+
         
-    @action(detail=False, methods=["post"])
-    def logout(self, request):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+    @action(detail=False, methods=["post"], authentication_classes=[])
+    @method_decorator(csrf_protect)
+    def refresh(self, request):
+        refresh_token = request.COOKIES.get(REFRESH_COOKIE_NAME)
 
-        refresh_token = serializer.validated_data["refresh"]
+        if not refresh_token:
+            raise serializers.ValidationError({"refresh": "Refresh cookie is missing."})
 
-
+        serializer = TokenRefreshSerializer(data={"refresh": refresh_token})
         try:
-            token = RefreshToken(refresh_token)
+            serializer.is_valid(raise_exception=True)
+        except TokenError as error:
+            raise InvalidToken(str(error)) from error
 
-            token_user_id = token[api_settings.USER_ID_CLAIM]
-            current_user_id = getattr(request.user, api_settings.USER_ID_FIELD,)
+        response = Response({"access": serializer.validated_data["access"]})
 
-            if str(token_user_id) != str(current_user_id):
-                raise serializers.ValidationError("Refresh token does not belong to this user.")
+        if "refresh" in serializer.validated_data:
+            set_refresh_cookie(response, serializer.validated_data["refresh"],)
 
-            token.blacklist()
+        return response
 
-        except TokenError:
-            raise serializers.ValidationError("Invalid or expired refresh token.")
+                
+        
+    @action(detail=False, methods=["post"], authentication_classes=[])
+    @method_decorator(csrf_protect)
+    def logout(self, request):
+        refresh_token = request.COOKIES.get(REFRESH_COOKIE_NAME)
 
-        return Response(
-            {"message": "Logout successful"},
-            status=status.HTTP_200_OK,)
-       
+        if refresh_token:
+            try:
+                token = RefreshToken(refresh_token)
+                token.blacklist()
+            except TokenError:
+                pass
+
+        response = Response({"message": "Logout successful"},status=status.HTTP_200_OK)
+
+        return clear_refresh_cookie(response)
