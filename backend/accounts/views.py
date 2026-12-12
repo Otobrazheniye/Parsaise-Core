@@ -49,17 +49,18 @@ class UserViewSet(viewsets.GenericViewSet):
         return MeUserSerializer
     
 
+
     def get_permissions(self):
-        if self.action in ("register", "login", "logout"):
+        if self.action in (
+            "register", "login",
+            "refresh", "logout",):
             return [AllowAny()]
 
-        elif self.action == "me":
+        if self.action == "me":
             return [IsApprovedUser()]
 
-        elif self.action == "logout":
-            return [IsAuthenticated()]
-
         return [IsAdminUser()]
+
 
     
     @action(detail=False, methods=["post"])
