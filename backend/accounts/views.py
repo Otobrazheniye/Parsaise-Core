@@ -47,7 +47,6 @@ class UserViewSet(viewsets.GenericViewSet):
             return MeUserSerializer
         
         return MeUserSerializer
-    
 
 
     def get_permissions(self):
@@ -61,6 +60,12 @@ class UserViewSet(viewsets.GenericViewSet):
 
         return [IsAdminUser()]
 
+
+    def get_authenticate_header(self, request):
+        if getattr(self, "action", None) == "refresh":
+            return 'Bearer realm="api"'
+
+        return super().get_authenticate_header(request)
 
     
     @action(detail=False, methods=["post"])
