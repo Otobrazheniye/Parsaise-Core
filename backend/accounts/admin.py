@@ -16,15 +16,14 @@ class CustomUserAdmin(UserAdmin):
         "status", "is_staff",
         "is_superuser", "is_active", )
 
-    search_filter = (
+    search_fields = (
         "email", "full_name",
         "company",)
 
     ordering = ("email",)
 
-    read_only_fields = (
-        "status", "created_at", 
-        "last_login",)
+    readonly_fields = (
+        "created_at", "last_login",)
 
 
     fieldsets = (

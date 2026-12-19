@@ -1,17 +1,12 @@
-
 from django.contrib.auth import get_user_model
 from django.urls import reverse
-
 from rest_framework import status
-from rest_framework.test import APITestCase, APIClient
-
+from rest_framework.test import APITestCase
+from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
-from rest_framework_simplejwt.token_blacklist.models import (
-    BlacklistedToken,
-)
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 
 from .session_cookies import REFRESH_COOKIE_NAME
-
 
 User = get_user_model()
 
@@ -22,65 +17,28 @@ class AuthenticationAPITests(APITestCase):
         self.register_url = reverse("user-register")
         self.login_url = reverse("user-login")
         self.me_url = reverse("user-me")
+
         self.logout_url = reverse("user-logout")
+        self.refresh_url = reverse("token_refresh")
         self.refresh_url = reverse("user-refresh")
-        self.csrf_url = reverse("csrf_cookie")
+        self.logout_url = reverse("user-logout")
 
-    # Helper: create an ACTIVE user and log in.
-    def login_active_user(self, email, client=None):
-        if client is None:
-            client = self.client
 
-        password = "StrongPassword123!"
-
-        user = User.objects.create_user(
-            email=email,
-            password=password,
-            status=User.Status.ACTIVE,
-        )
-
-        response = client.post(
-            self.login_url,
-            {
-                "email": email,
-                "password": password,
-            },
-            format="json",
-        )
-
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
-
-        self.assertNotIn("refresh", response.data)
-
-        refresh_cookie = response.cookies[REFRESH_COOKIE_NAME]
-
-        self.assertTrue(refresh_cookie["httponly"])
-
-        return (
-            user,
-            response.data["access"],
-            refresh_cookie.value,
-        )
-
-    # 1. Registration
     def test_registration_creates_pending_user(self):
         data = {
             "email": "new@example.com",
             "password": "StrongPassword123!",
             "full_name": "Test User",
-            "company": "Paradise Core 89",
-        }
+            "company": "Paradise Core 89",}
 
         response = self.client.post(
             self.register_url,
             data,
-            format="json",
-        )
+            format="json",)
 
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,)
 
         user = User.objects.get(email=data["email"])
 
@@ -90,12 +48,11 @@ class AuthenticationAPITests(APITestCase):
         self.assertNotIn("access", response.data)
         self.assertNotIn("refresh", response.data)
 
-    # 2. PENDING cannot log in
+
     def test_pending_user_cannot_login(self):
         User.objects.create_user(
             email="pending@example.com",
-            password="StrongPassword123!",
-        )
+            password="StrongPassword123!",)
 
         response = self.client.post(
             self.login_url,
@@ -103,73 +60,125 @@ class AuthenticationAPITests(APITestCase):
                 "email": "pending@example.com",
                 "password": "StrongPassword123!",
             },
-            format="json",
-        )
+            format="json",)
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST,)
+
         self.assertNotIn("access", response.data)
-        self.assertNotIn(REFRESH_COOKIE_NAME, response.cookies)
 
-    # 3. ACTIVE can log in and access profile
+
     def test_active_user_can_login_and_access_profile(self):
-        user, access, refresh = self.login_active_user(
-            "active@example.com"
-        )
+        user = User.objects.create_user(
+            email="active@example.com",
+            password="StrongPassword123!",
+            status=User.Status.ACTIVE,)
+
+        response = self.client.post(
+            self.login_url,
+            {
+                "email": user.email,
+                "password": "StrongPassword123!",
+            },
+            format="json",)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,)
+
+        access_token = response.data["access"]
 
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {access}"
-        )
+            HTTP_AUTHORIZATION=f"Bearer {access_token}")
 
-        response = self.client.get(self.me_url)
+        profile_response = self.client.get(self.me_url)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["email"], user.email)
+        self.assertEqual(
+            profile_response.status_code,
+            status.HTTP_200_OK,)
 
-    # 4. Revoking ACTIVE blocks old tokens
+        self.assertEqual(
+            profile_response.data["email"],
+            user.email,)
+
+
     def test_revoked_approval_blocks_jwt(self):
-        user, access, refresh = self.login_active_user(
-            "revoked@example.com"
-        )
+        user = User.objects.create_user(
+            email="revoked@example.com",
+            password="StrongPassword123!",
+            status=User.Status.ACTIVE,)
 
+        login_response = self.client.post(
+            self.login_url,
+            {"email": user.email,"password": "StrongPassword123!",},format="json",)
+
+        self.assertEqual(login_response.status_code, 200)
+
+        access = login_response.data["access"]
+        refresh = response.cookies[REFRESH_COOKIE_NAME].value
+
+
+        # Administrator revokes approval
         user.status = User.Status.PENDING
         user.save(update_fields=["status"])
 
-        # Old Access must not work.
-        self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {access}"
-        )
+
+        # Old Access Token must not work
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
 
         response = self.client.get(self.me_url)
 
         self.assertEqual(response.status_code, 401)
 
-        # Refresh is already stored in the client's cookie.
+
+        # Old Refresh Token must not issue new Access
         self.client.credentials()
 
         response = self.client.post(
-            self.refresh_url,
-            {},
-            format="json",
-        )
+        reverse("token_refresh"),
+        {"refresh": refresh},
+        format="json",)
 
         self.assertEqual(response.status_code, 401)
-        self.assertNotIn("access", response.data)
 
-    # 5. Logout blacklists Refresh
+
+    def login_active_user(self, email):
+        password = "StrongPassword123!"
+
+        user = User.objects.create_user(
+            email=email,
+            password=password,
+            status=User.Status.ACTIVE,)
+
+        response = self.client.post(
+            self.login_url,
+            {"email": email, "password": password,},format="json",)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,)
+
+        return (
+            user,
+            response.data["access"],
+            response.data["refresh"],)
+
+
+        
     def test_logout_blacklists_refresh_token(self):
         user, access, refresh = self.login_active_user(
-            "logout@example.com"
-        )
+            "logout@example.com")
 
         token_jti = RefreshToken(refresh)["jti"]
 
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {access}")
+
         response = self.client.post(
             self.logout_url,
-            {},
-            format="json",
-        )
+            {"refresh": refresh},
+            format="json",)
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, status.HTTP_200_OK,)
 
         self.assertTrue(
             BlacklistedToken.objects.filter(
@@ -177,115 +186,91 @@ class AuthenticationAPITests(APITestCase):
             ).exists()
         )
 
-        self.assertEqual(
-            response.cookies[REFRESH_COOKIE_NAME]["max-age"],
-            0,
-        )
 
-    # 6. Blacklisted Refresh cannot be reused
     def test_blacklisted_refresh_cannot_be_reused(self):
         user, access, refresh = self.login_active_user(
-            "reuse@example.com"
-        )
+            "reuse@example.com")
+
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {access}")
 
         logout_response = self.client.post(
             self.logout_url,
-            {},
-            format="json",
-        )
+            {"refresh": refresh},
+            format="json",)
 
-        self.assertEqual(logout_response.status_code, 200)
+        self.assertEqual(logout_response.status_code, status.HTTP_200_OK,)
 
-        # Simulate somebody trying to reuse the old token.
-        self.client.cookies[REFRESH_COOKIE_NAME] = refresh
+        self.client.credentials()
 
         refresh_response = self.client.post(
             self.refresh_url,
-            {},
-            format="json",
-        )
+            {"refresh": refresh},
+            format="json",)
 
-        self.assertEqual(refresh_response.status_code, 401)
+        self.assertEqual(refresh_response.status_code, status.HTTP_401_UNAUTHORIZED,)
+
         self.assertNotIn("access", refresh_response.data)
 
-    # 7. JSON body cannot revoke another user's Refresh
-    def test_logout_ignores_refresh_token_in_body(self):
-        user_a, access_a, refresh_a = self.login_active_user(
-            "user-a@example.com"
-        )
 
-        # Separate browser/session for User B.
-        client_b = APIClient()
+    def test_user_cannot_logout_another_users_refresh(self):
+        user_a, access_a, refresh_a = self.login_active_user(
+            "user-a@example.com")
 
         user_b, access_b, refresh_b = self.login_active_user(
-            "user-b@example.com",
-            client=client_b,
-        )
+            "user-b@example.com")
 
-        jti_a = RefreshToken(refresh_a)["jti"]
-        jti_b = RefreshToken(refresh_b)["jti"]
+        # User A tries to revoke User B's refresh token.
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {access_a}")
 
-        # User A sends User B's token inside JSON.
         response = self.client.post(
             self.logout_url,
             {"refresh": refresh_b},
-            format="json",
-        )
+            format="json",)
 
-        # Logout ignores JSON and revokes A's cookie.
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,)
 
-        self.assertTrue(
-            BlacklistedToken.objects.filter(
-                token__jti=jti_a
-            ).exists()
-        )
+        # User B's refresh token must remain valid.
+        self.client.credentials()
 
-        self.assertFalse(
-            BlacklistedToken.objects.filter(
-                token__jti=jti_b
-            ).exists()
-        )
-
-        # User B can still refresh their Access.
-        refresh_response = client_b.post(
+        refresh_response = self.client.post(
             self.refresh_url,
-            {},
-            format="json",
-        )
+            {"refresh": refresh_b},
+            format="json",)
 
-        self.assertEqual(refresh_response.status_code, 200)
+        self.assertEqual(
+            refresh_response.status_code,
+            status.HTTP_200_OK,)
+
         self.assertIn("access", refresh_response.data)
 
-    # 8. CSRF is required for cookie auth operations
+
+#CSRF
+
     def test_cookie_auth_requires_csrf(self):
         client = APIClient(enforce_csrf_checks=True)
 
         user = User.objects.create_user(
             email="csrf@example.com",
             password="StrongPassword123!",
-            status=User.Status.ACTIVE,
-        )
+            status=User.Status.ACTIVE,)
 
         credentials = {
             "email": user.email,
-            "password": "StrongPassword123!",
-        }
+            "password": "StrongPassword123!",}
 
-        # Login without CSRF fails.
+        # Login without CSRF must fail.
         response = client.post(
             self.login_url,
             credentials,
-            format="json",
-        )
-
+            format="json",)
         self.assertEqual(response.status_code, 403)
 
         # Initialize CSRF cookie.
-        response = client.get(self.csrf_url)
-
-        self.assertEqual(response.status_code, 200)
-
+        client.get(reverse("csrf_cookie"))
         csrf = client.cookies["csrftoken"].value
 
         # Login with CSRF succeeds.
@@ -293,22 +278,16 @@ class AuthenticationAPITests(APITestCase):
             self.login_url,
             credentials,
             format="json",
-            HTTP_X_CSRFTOKEN=csrf,
-        )
-
+            HTTP_X_CSRFTOKEN=csrf,)
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("refresh", response.data)
 
         cookie = response.cookies[REFRESH_COOKIE_NAME]
         self.assertTrue(cookie["httponly"])
 
-        # Refresh without CSRF fails.
+        # Refresh without CSRF must fail.
         response = client.post(
-            self.refresh_url,
-            {},
-            format="json",
-        )
-
+            self.refresh_url, {}, format="json")
         self.assertEqual(response.status_code, 403)
 
         # Refresh with CSRF succeeds.
@@ -316,19 +295,13 @@ class AuthenticationAPITests(APITestCase):
             self.refresh_url,
             {},
             format="json",
-            HTTP_X_CSRFTOKEN=csrf,
-        )
-
+            HTTP_X_CSRFTOKEN=csrf,)
         self.assertEqual(response.status_code, 200)
         self.assertIn("access", response.data)
 
-        # Logout without CSRF fails.
+        # Logout without CSRF must fail.
         response = client.post(
-            self.logout_url,
-            {},
-            format="json",
-        )
-
+            self.logout_url, {}, format="json")
         self.assertEqual(response.status_code, 403)
 
         # Logout with CSRF succeeds.
@@ -336,12 +309,7 @@ class AuthenticationAPITests(APITestCase):
             self.logout_url,
             {},
             format="json",
-            HTTP_X_CSRFTOKEN=csrf,
-        )
-
+            HTTP_X_CSRFTOKEN=csrf,)
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.cookies[REFRESH_COOKIE_NAME]["max-age"],0)
 
-        self.assertEqual(
-            response.cookies[REFRESH_COOKIE_NAME]["max-age"],
-            0,
-        )

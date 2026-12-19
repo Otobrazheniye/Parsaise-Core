@@ -1,5 +1,17 @@
-
 import './styles/main.scss'
+import { initializeCsrf } from "./api/client.js";
+import { mountRegistrationForm } from './features/auth/register.js';
+import { mountLoginForm } from './features/auth/login.js';
+import { restoreSession } from './features/auth/session.js';
+
+
+initializeCsrf()
+  .then((data) => {
+    console.log("Django API connected:", data.message);})
+  .catch((error) => {
+    console.error("Django API error:",error.response?.status ?? error.message);
+  });
+
 
 const app = document.querySelector('#app')
 
@@ -60,10 +72,11 @@ app.innerHTML = `
 
     <section class="access" id="access">
       <h2>Authorized access</h2>
-      <p>
-        Registration and department access
-        will be implemented in the authentication phase.
-      </p>
+    <p>
+      Create an account or sign in to access the platform.
+      New accounts require administrator approval.
+    </p>
+
     </section>
   </main>
 
@@ -71,3 +84,41 @@ app.innerHTML = `
     PARADISE CORE 89 / DEVELOPMENT BUILD
   </footer>
 `
+
+const accessSection = document.querySelector("#access");
+
+mountRegistrationForm(accessSection);
+mountLoginForm(accessSection);
+
+
+//
+const sessionStatus = document.createElement("p");
+
+sessionStatus.id = "pc89-session-status";
+sessionStatus.setAttribute("role", "status");
+sessionStatus.textContent = "Checking session...";
+
+document.querySelector("#access").append(sessionStatus);
+
+restoreSession()
+  .then((user) => {
+    if (user) {
+      sessionStatus.textContent =
+        `Session restored: ${user.full_name || user.email}`;
+
+      console.log("Session restored successfully.");
+    } else {
+      sessionStatus.textContent = "";
+      console.log("No active session.");
+    }
+  })
+  .catch((error) => {
+    sessionStatus.textContent =
+      "Unable to restore session.";
+
+    console.error(
+      "Session restoration error:",
+      error.response?.status ?? error.message
+    );
+  });
+
